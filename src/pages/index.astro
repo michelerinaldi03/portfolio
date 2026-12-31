@@ -2,6 +2,7 @@
 import { Image } from 'astro:assets';
 import type { ImageMetadata } from 'astro';
 import Layout from '../layouts/Layout.astro';
+import orderText from '../img/Order.txt?raw';
 
 const imageModules = import.meta.glob<{ default: ImageMetadata }>('../img/**/*.{avif,jpeg,jpg,png,webp}', {
 	eager: true,
@@ -18,6 +19,22 @@ const getOrderedMeta = (nameWithExtension: string) => {
 	};
 };
 
+const normalizeOrderName = (name: string) =>
+	name.replace(/\.[^.]+$/, '').replace(/^\d+[\s_-]+/, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+const orderedNames = orderText
+	.split(/\r?\n/)
+	.map((line) => line.trim())
+	.filter((line) => line && !line.startsWith('**'))
+	.map(normalizeOrderName);
+
+const getListOrder = (name: string) => {
+	const normalizedName = normalizeOrderName(name);
+	const matchingIndex = orderedNames.findIndex((orderedName) => normalizedName.startsWith(orderedName));
+
+	return matchingIndex === -1 ? Number.MAX_SAFE_INTEGER : matchingIndex;
+};
+
 const workMap = new Map<
 	string,
 	{
@@ -28,8 +45,10 @@ const workMap = new Map<
 			title: string;
 		}[];
 		order: number;
+		listOrder: number;
 		path: string;
 		title: string;
+		category: '3D' | 'Graphic Design' | 'Personal Work';
 	}
 >();
 
@@ -39,6 +58,13 @@ Object.entries(imageModules).forEach(([path, module]) => {
 	const fileName = segments.pop() ?? 'work';
 	const fileMeta = getOrderedMeta(fileName);
 	const folderPath = segments.join('/');
+	const folderName = segments.at(-1) ?? folderPath;
+	const isPersonalWork = segments.some((segment) => segment.toLowerCase() === 'personal-work');
+	const category = isPersonalWork
+		? 'Personal Work'
+		: /3d/i.test(fileName) || /3d/i.test(folderName)
+			? '3D'
+			: 'Graphic Design';
 
 	if (!folderPath) {
 		workMap.set(`file:${relativePath}`, {
@@ -51,26 +77,31 @@ Object.entries(imageModules).forEach(([path, module]) => {
 				},
 			],
 			order: fileMeta.order,
+			listOrder: getListOrder(fileName),
 			path: relativePath,
 			title: fileMeta.title,
+			category,
 		});
 
 		return;
 	}
 
-	if (!workMap.has(folderPath)) {
-		const folderName = segments.at(-1) ?? folderPath;
+	const workKey = `${folderPath}:${category}`;
+	if (!workMap.has(workKey)) {
 		const folderMeta = getOrderedMeta(folderName);
 
-		workMap.set(folderPath, {
+		workMap.set(workKey, {
 			images: [],
 			order: folderMeta.order,
+			listOrder: getListOrder(folderName),
 			path: folderPath,
 			title: folderMeta.title,
+			category,
 		});
 	}
 
-	workMap.get(folderPath)?.images.push({
+	const work = workMap.get(workKey);
+	work?.images.push({
 		image: module.default,
 		order: fileMeta.order,
 		path: relativePath,
@@ -90,6 +121,10 @@ const works = Array.from(workMap.values())
 		}),
 	}))
 	.sort((firstWork, secondWork) => {
+		if (firstWork.listOrder !== secondWork.listOrder) {
+			return firstWork.listOrder - secondWork.listOrder;
+		}
+
 		if (firstWork.order !== secondWork.order) {
 			return firstWork.order - secondWork.order;
 		}
@@ -108,10 +143,6 @@ const instagramProfiles = [
 	{
 		label: '@mike.glxcrt',
 		url: 'https://www.instagram.com/mike.glxcrt/',
-	},
-	{
-		label: '@glowinmy',
-		url: 'https://www.instagram.com/glowinmy/',
 	},
 ];
 ---
@@ -167,10 +198,17 @@ const instagramProfiles = [
 				<h2 id="works-title">Works</h2>
 			</div>
 
+			<div class="work-filters" role="group" aria-label="Filter works">
+				<button class="work-filter is-active" type="button" data-work-filter="all" aria-pressed="true">All</button>
+				<button class="work-filter" type="button" data-work-filter="3D" aria-pressed="false">3D</button>
+				<button class="work-filter" type="button" data-work-filter="Graphic Design" aria-pressed="false">Graphic Design</button>
+				<button class="work-filter" type="button" data-work-filter="Personal Work" aria-pressed="false">Personal Work</button>
+			</div>
+
 			<div class="work-list">
 				{
 					works.map((work) => (
-						<figure class:list={['work', { 'work--carousel': work.images.length > 1 }]} data-carousel={work.images.length > 1 ? '' : undefined}>
+						<figure class:list={['work', { 'work--carousel': work.images.length > 1 }]} data-work-category={work.category} hidden={work.category === 'Personal Work'} data-carousel={work.images.length > 1 ? '' : undefined}>
 							<div class="work-media">
 								{
 									work.images.map((workImage, imageIndex) => (
@@ -253,6 +291,27 @@ const instagramProfiles = [
 		window.addEventListener('resize', requestUpdate);
 		updateButton();
 	}
+
+	const filterButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-work-filter]'));
+	const workItems = Array.from(document.querySelectorAll<HTMLElement>('[data-work-category]'));
+
+	filterButtons.forEach((filterButton) => {
+		filterButton.addEventListener('click', () => {
+			const selectedFilter = filterButton.dataset.workFilter;
+
+			filterButtons.forEach((button) => {
+				const isActive = button === filterButton;
+				button.classList.toggle('is-active', isActive);
+				button.setAttribute('aria-pressed', String(isActive));
+			});
+
+			workItems.forEach((work) => {
+				work.hidden = selectedFilter === 'all'
+					? work.dataset.workCategory === 'Personal Work'
+					: work.dataset.workCategory !== selectedFilter;
+			});
+		});
+	});
 
 	document.querySelectorAll<HTMLElement>('[data-carousel]').forEach((carousel) => {
 		const slides = Array.from(carousel.querySelectorAll<HTMLElement>('[data-carousel-slide]'));
@@ -537,10 +596,45 @@ const instagramProfiles = [
 		gap: 56px;
 	}
 
+	.work-filters {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+
+	.work-filter {
+		padding: 9px 14px;
+		border: 1px solid #d8d8d8;
+		border-radius: 999px;
+		background: #ffffff;
+		color: #111111;
+		font: inherit;
+		font-size: 13px;
+		cursor: pointer;
+		transition: color 180ms ease, background 180ms ease, border-color 180ms ease;
+	}
+
+	.work-filter:hover,
+	.work-filter:focus-visible,
+	.work-filter.is-active {
+		border-color: #111111;
+		background: #111111;
+		color: #ffffff;
+	}
+
+	.work-filter:focus-visible {
+		outline: 2px solid #111111;
+		outline-offset: 3px;
+	}
+
 	.work {
 		display: grid;
 		gap: 14px;
 		margin: 0;
+	}
+
+	.work[hidden] {
+		display: none;
 	}
 
 	.work-media {
